@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expense Tracker</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, Arial, sans-serif; max-width: 760px; margin: 0 auto; padding: 1rem; color: #1b2a27; background: #f4f6f5; }
+    h1 { margin-bottom: .25rem; }
+    .total { margin: 0 0 1rem; color: #3b4f4a; }
+    form { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; background: #fff; padding: 1rem; border-radius: 8px; border: 1px solid #d5dedb; }
+    label { display: flex; flex-direction: column; font-size: .9rem; gap: .25rem; }
+    label.wide, .actions { grid-column: 1 / -1; }
+    input, select, button { font: inherit; padding: .55rem; border-radius: 6px; border: 1px solid #aebbb7; }
+    button { cursor: pointer; background: #1f4b43; color: #fff; border: none; }
+    button.secondary { background: #e3e9e7; color: #1b2a27; }
+    button.danger { background: #b3382c; }
+    .actions { display: flex; gap: .5rem; }
+    #message { min-height: 1.4rem; margin: .75rem 0; font-weight: 600; }
+    #message.error { color: #b3382c; }
+    #message.ok { color: #1f6b3a; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { text-align: left; padding: .6rem; border-bottom: 1px solid #e3e9e7; }
+    td.row-actions { white-space: nowrap; }
+    td.row-actions button { padding: .3rem .6rem; font-size: .85rem; }
+    @media (max-width: 520px) { form { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Expense Tracker</h1>
+  <p class="total">Total: <strong id="total">0.00</strong></p>
+
+  <form id="form">
+    <label class="wide">Title
+      <input id="title" maxlength="100" required placeholder="e.g. Bus pass">
+    </label>
+    <label>Amount (₹)
+      <input id="amount" type="number" step="0.01" min="0.01" required>
+    </label>
+    <label>Date
+      <input id="spent_on" type="date" required>
+    </label>
+    <label class="wide">Category
+      <select id="category">
+        <option>Food</option><option>Travel</option><option>Bills</option><option>Shopping</option><option>Other</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button type="submit" id="save">Add expense</button>
+      <button type="button" class="secondary" id="cancel" hidden>Cancel edit</button>
+    </div>
+  </form>
+
+  <p id="message" role="status"></p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Date</th><th>Title</th><th>Category</th><th>Amount</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const form = document.getElementById("form");
+    const rows = document.getElementById("rows");
+    const message = document.getElementById("message");
+    const saveBtn = document.getElementById("save");
+    const cancelBtn = document.getElementById("cancel");
+    let editingId = null; // null = adding, a number = editing that record
+
+    function show(text, type) {
+      message.textContent = text;
+      message.className = type || "";
+    }
+
+    // Talk to the API. Throws an Error with the server's message on failure.
+    async function api(method, url, body) {
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (res.status === 204) return null;
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Something went wrong");
+      return data;
+    }
+
+    function cell(text) {
+      const td = document.createElement("td");
+      td.textContent = text; // textContent, never innerHTML, so stored text can't inject HTML
+      return td;
+    }
+
+    async function load() {
+      try {
+        const list = await api("GET", "/api/expenses");
+        rows.replaceChildren();
+        let total = 0;
+        for (const e of list) {
+          total += e.amount;
+          const tr = document.createElement("tr");
+          tr.append(cell(e.spent_on), cell(e.title), cell(e.category), cell(e.amount.toFixed(2)));
+
+          const actions = document.createElement("td");
+          actions.className = "row-actions";
+          const edit = document.createElement("button");
+          edit.textContent = "Edit";
+          edit.className = "secondary";
+          edit.onclick = () => startEdit(e);
+          const del = document.createElement("button");
+          del.textContent = "Delete";
+          del.className = "danger";
+          del.onclick = () => remove(e);
+          actions.append(edit, " ", del);
+          tr.append(actions);
+          rows.append(tr);
+        }
+        document.getElementById("total").textContent = total.toFixed(2);
+        if (list.length === 0) show("No expenses yet. Add your first one above.");
+      } catch (err) {
+        show("Could not load expenses: " + err.message, "error");
+      }
+    }
+
+    function startEdit(e) {
+      editingId = e.id;
+      document.getElementById("title").value = e.title;
+      document.getElementById("amount").value = e.amount;
+      document.getElementById("spent_on").value = e.spent_on;
+      document.getElementById("category").value = e.category;
+      saveBtn.textContent = "Save changes";
+      cancelBtn.hidden = false;
+      document.getElementById("title").focus();
+    }
+
+    function resetForm() {
+      editingId = null;
+      form.reset();
+      document.getElementById("spent_on").value = new Date().toISOString().slice(0, 10);
+      saveBtn.textContent = "Add expense";
+      cancelBtn.hidden = true;
+    }
+
+    async function remove(e) {
+      if (!confirm(`Delete "${e.title}"?`)) return;
+      try {
+        await api("DELETE", "/api/expenses/" + e.id);
+        show("Expense deleted", "ok");
+        if (editingId === e.id) resetForm();
+        load();
+      } catch (err) {
+        show(err.message, "error");
+        load();
+      }
+    }
+
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const data = {
+        title: document.getElementById("title").value,
+        amount: Number(document.getElementById("amount").value),
+        category: document.getElementById("category").value,
+        spent_on: document.getElementById("spent_on").value,
+      };
+      try {
+        if (editingId) {
+          await api("PUT", "/api/expenses/" + editingId, data);
+          show("Expense updated", "ok");
+        } else {
+          await api("POST", "/api/expenses", data);
+          show("Expense added", "ok");
+        }
+        resetForm();
+        load();
+      } catch (err) {
+        show(err.message, "error"); // validation errors from the server appear here
+      }
+    });
+
+    cancelBtn.addEventListener("click", () => { resetForm(); show(""); });
+
+    resetForm();
+    load();
+  </script>
+</body>
+</html>
